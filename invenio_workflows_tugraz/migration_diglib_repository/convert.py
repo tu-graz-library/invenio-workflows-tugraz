@@ -240,6 +240,9 @@ class MabToMarc21(Visitor):
     def visit_507(self, field: Field, record: Marc21Metadata) -> None:
         """Visit ."""
 
+    def visit_511(self, field: Field, record: Marc21Metadata) -> None:
+        """Visit ."""
+
     def visit_523(self, field: Field, record: Marc21Metadata) -> None:
         """Visit ."""
 
