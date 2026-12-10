@@ -73,12 +73,18 @@ class Field:
 class Visitor:
     """Visitor base class."""
 
+    fields_not_found: list[str]
+
+    def __init__(self) -> None:
+        """Construct."""
+        self.fields_not_found = []
+
     def process(self, node: Element, record: Marc21Metadata) -> None:
         """Execute the corresponding method to the tag name."""
 
         def func_not_found(fie: Field, __: Marc21Metadata) -> Callable:
             msg = f"NO visitor for field.fien: {fie.fien}"
-            raise ValueError(msg)
+            self.fields_not_found.append(msg)
 
         field = Field(node)
         fien = "1XX" if 100 < field < 200 else str(field.fien)  # noqa: PLR2004

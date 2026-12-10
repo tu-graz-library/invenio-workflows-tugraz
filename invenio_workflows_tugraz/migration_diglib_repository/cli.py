@@ -160,6 +160,11 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
                 # the record from alma doesn't contain the $$q subfield
                 metadata.emplace_datafield("024.7..q", value="tugraz-publisher")
 
+        elif len(convert.fields_not_found) > 0:
+            for msg in convert.fields_not_found:
+                secho(msg, fg="red")
+            sys.exit()
+
     except AlmaAPIError:
 
         pass
