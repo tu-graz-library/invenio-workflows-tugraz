@@ -281,9 +281,13 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
         # already, but with "R" it says please update me, and we want this!
         pid.status = "R"
 
-    record = records_service.publish(system_identity, draft.id)
-    secho(f"record {record.id} is published", fg="green")
-    return record.id
+    try:
+        record = records_service.publish(system_identity, draft.id)
+        secho(f"record {record.id} is published", fg="green")
+        return record.id
+    except ValidationErrorWithMessageAsList as error:
+        secho(f"validation error: {error.messages}", fg="red")
+        sys.exit()
 
 
 @group("migration")
