@@ -5,6 +5,12 @@ SPDX-License-Identifier: MIT
 
 # Changes
 
+## Version v0.18.0 (released 2026-12-10)
+
+- refactor(migration): show validation error
+- feat(migration): relax handling of not found field
+- feat(migrate): add option --is-single
+
 ## Version v0.17.1 (released 2026-11-26)
 
 - feat(migration): add isbn field
