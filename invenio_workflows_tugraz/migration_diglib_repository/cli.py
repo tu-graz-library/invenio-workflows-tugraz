@@ -3,6 +3,10 @@
 
 """CLI for migrating diglib to repository."""
 
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 from time import sleep
 from typing import Literal
@@ -23,6 +27,7 @@ from invenio_records_marc21 import (
     convert_marc21xml_to_json,
     create_record,
 )
+from invenio_records_marc21.proxies import current_records_marc21
 from sqlalchemy.exc import NoResultFound
 
 from .convert import MabToMarc21
@@ -40,6 +45,43 @@ def wait() -> None:
             response = input("Please answer 'yes' or 'no': ")
 
 
+@dataclass(frozen=True, slots=True)
+class Config:
+    """Runtime configuration collected from the command line flags."""
+
+    is_production: bool = False
+    is_publisher: bool = False
+    is_single: bool = False
+
+
+def with_config[**P, R](func: Callable[..., R]) -> Callable[P, R]:
+    """Add the config flags to a click command and inject a ``Config``.
+
+    The decorated function receives a single ``config: Config`` parameter
+    instead of the three individual flags.
+    """
+
+    @option("--is-production", type=BOOL, is_flag=True, default=False)
+    @option("--is-publisher", type=BOOL, is_flag=True, default=False)
+    @option("--is-single", type=BOOL, is_flag=True, default=False)
+    @wraps(func)
+    def wrapper(
+        *args: P.args,
+        is_production: bool,
+        is_publisher: bool,
+        is_single: bool,
+        **kwargs: P.kwargs,
+    ) -> R:
+        config = Config(
+            is_production=is_production,
+            is_publisher=is_publisher,
+            is_single=is_single,
+        )
+        return func(*args, config=config, **kwargs)
+
+    return wrapper
+
+
 def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
     input_file: Path,
     directory_files: Path,
@@ -50,12 +92,15 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
     publication_year: str = "",
     file_access: Literal["public", "restricted"] = "restricted",
     *,
-    is_production: bool = False,
-    is_publisher: bool = False,
+    config: Config,
 ) -> PID:
     """Process id."""
     records_service = current_catalogue_marc21.records_service
     alma_sru_service = current_alma._alma_sru_service  # noqa: SLF001
+
+    # is single is not the standard way of using this migration
+    if config.is_single:
+        records_service = current_records_marc21.records_service
 
     tree = ET.parse(input_file)  # noqa: S314
     root = tree.getroot()
@@ -65,15 +110,16 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
         metadata,
         publisher,
         publication_year,
-        is_production=is_production,
-        is_publisher=is_publisher,
+        is_production=config.is_production,
+        is_publisher=config.is_publisher,
     )
 
     try:
         convert.convert(root, metadata)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         secho(f"process_id input_file: {input_file}", fg="yellow")
-        raise error from error
+        secho(f"error: {error}", fg="red")
+        sys.exit()
 
     # if there exists a digital_object_identifier (doi), isbn or ac number which
     # can be used to get metadata from alma please use that metadata, otherwise
@@ -87,7 +133,7 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
 
             metadata = Marc21Metadata(json=convert_marc21xml_to_json(metadata_xml))
 
-            if is_publisher:
+            if config.is_publisher:
                 # the record from alma doesn't contain the $$q subfield
                 metadata.emplace_datafield("024.7..q", value="tugraz-publisher")
 
@@ -98,7 +144,7 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
             )
             metadata = Marc21Metadata(json=convert_marc21xml_to_json(metadata_xml))
 
-            if is_publisher:
+            if config.is_publisher:
                 # the record from alma doesn't contain the $$q subfield
                 metadata.emplace_datafield("024.7..q", value="tugraz-publisher")
 
@@ -110,7 +156,7 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
 
             metadata = Marc21Metadata(json=convert_marc21xml_to_json(metadata_xml))
 
-            if is_publisher:
+            if config.is_publisher:
                 # the record from alma doesn't contain the $$q subfield
                 metadata.emplace_datafield("024.7..q", value="tugraz-publisher")
 
@@ -168,6 +214,10 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
         "children": [],
     }
 
+    if config.is_single:
+        del data["catalogue"]
+        del data["children"]
+
     try:
         draft = create_record(
             service=records_service,
@@ -210,8 +260,7 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
             convert.publisher,
             convert.year,
             file_access,
-            is_production=is_production,
-            is_publisher=is_publisher,
+            config=config,
         )
 
     # TODO: set the custom publisher doi in pidstore_pid to registered, then the publish should update the url automatically
@@ -219,7 +268,7 @@ def process_id(  # noqa: C901 PLR0915 PLR0917 PLR0912
 
     # do this only in is_production. locally please not, because otherwise testing
     # would not be possible anymore
-    if is_production:
+    if config.is_production:
         pid = PersistentIdentifier.get(pid_type="publ", pid_value=convert.doi)
         # with this hack it is possible to update the dois on datacite directly.
         # normally the pid status would be "N" which says to the provider please
@@ -253,16 +302,13 @@ def migration_group() -> None:
     type=ClickPath(file_okay=False, dir_okay=True, path_type=Path),
     default=None,
 )
-@option("--is-production", type=BOOL, is_flag=True, default=False)
-@option("--is-publisher", type=BOOL, is_flag=True, default=False)
+@with_config
 def import_from_diglib(
     input_file: Path,
     directory_files: Path,
     directory_ids: Path,
     base: Path,
-    *,
-    is_production: bool,
-    is_publisher: bool,
+    config: Config,
 ) -> None:
     """Import from diglib."""
     if base:
@@ -275,8 +321,7 @@ def import_from_diglib(
         input_file,
         directory_files,
         directory_ids,
-        is_production=is_production,
-        is_publisher=is_publisher,
+        config=config,
     )
     secho(
         f"input_file {input_file} successfully imported to record: {record_id}",
